@@ -229,3 +229,19 @@ def test_redis_replay_store_from_url_builds_client(monkeypatch: pytest.MonkeyPat
         px=5_000,
         nx=True,
     )
+
+
+def test_redis_replay_store_adds_ttl_margin_ms() -> None:
+    clock = FakeClock(1_000.0)
+    fake = FakeRedisClient(clock)
+    store = RedisReplayStore(
+        fake,
+        min_ttl_ms=1_000,
+        ttl_margin_ms=5_000,
+        clock=clock,
+    )
+    assert store.mark_used("nonce-margin", 1_010.0) is True
+    assert fake.calls[-1].px == 15_000
+
+    with pytest.raises(ValueError, match="ttl_margin_ms"):
+        RedisReplayStore(fake, ttl_margin_ms=-1)

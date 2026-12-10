@@ -36,6 +36,7 @@ class RedisReplayStore:
         *,
         key_prefix: str = "mcp_hitl_guard:replay",
         min_ttl_ms: int = 1_000,
+        ttl_margin_ms: int = 0,
         clock: Callable[[], float] = time.time,
     ) -> None:
         normalized_prefix = key_prefix.strip().rstrip(":")
@@ -43,10 +44,13 @@ class RedisReplayStore:
             raise ValueError("key_prefix must be non-empty.")
         if min_ttl_ms < 1:
             raise ValueError("min_ttl_ms must be >= 1.")
+        if ttl_margin_ms < 0:
+            raise ValueError("ttl_margin_ms must be >= 0.")
 
         self._client = client
         self._key_prefix = normalized_prefix
         self._min_ttl_ms = min_ttl_ms
+        self._ttl_margin_ms = ttl_margin_ms
         self._clock = clock
 
     @classmethod
@@ -56,6 +60,7 @@ class RedisReplayStore:
         *,
         key_prefix: str = "mcp_hitl_guard:replay",
         min_ttl_ms: int = 1_000,
+        ttl_margin_ms: int = 0,
         clock: Callable[[], float] = time.time,
         **redis_kwargs: Any,
     ) -> RedisReplayStore:
@@ -76,6 +81,7 @@ class RedisReplayStore:
             client,
             key_prefix=key_prefix,
             min_ttl_ms=min_ttl_ms,
+            ttl_margin_ms=ttl_margin_ms,
             clock=clock,
         )
 
@@ -97,6 +103,6 @@ class RedisReplayStore:
         """
         key = self.key_for(nonce)
         remaining_ms = math.ceil(round((expires_at - self._clock()) * 1000.0, 3))
-        ttl_ms = max(self._min_ttl_ms, remaining_ms)
+        ttl_ms = max(self._min_ttl_ms, remaining_ms + self._ttl_margin_ms)
         acquired = self._client.set(key, "1", nx=True, px=ttl_ms)
         return bool(acquired)
