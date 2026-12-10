@@ -48,6 +48,8 @@ class SafeTabularView:
         max_rows_scanned: int = 25_000,
         max_cell_chars: int = 200,
     ) -> None:
+        if len(delimiter) != 1 or delimiter in {'"', "'", "\r", "\n"}:
+            raise ValueError("delimiter must be a single non-quote, non-newline character")
         if max_rows_scanned < 1:
             raise ValueError("max_rows_scanned must be >= 1")
         if max_cell_chars < 8:
@@ -84,6 +86,24 @@ class SafeTabularView:
             parsed_rows.append(clean_row)
 
         self._rows: tuple[dict[str, str], ...] = tuple(parsed_rows)
+
+    @classmethod
+    def from_tsv(
+        cls,
+        tsv_text: str,
+        *,
+        allowed_columns: Sequence[str] | None = None,
+        max_rows_scanned: int = 25_000,
+        max_cell_chars: int = 200,
+    ) -> SafeTabularView:
+        """Read tab-separated text with the same projection, sanitization and bounds."""
+        return cls(
+            tsv_text,
+            delimiter="\t",
+            allowed_columns=allowed_columns,
+            max_rows_scanned=max_rows_scanned,
+            max_cell_chars=max_cell_chars,
+        )
 
     @property
     def columns(self) -> tuple[str, ...]:

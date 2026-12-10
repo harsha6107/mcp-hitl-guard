@@ -101,6 +101,11 @@ table = view.format_markdown("6204-2RS bearing", limit=5)
 payload = view.format_json("6204-2RS bearing", limit=5)
 ```
 
+For TSV input, use `SafeTabularView.from_tsv(text, allowed_columns=("sku", "description"))`.
+Other single-character separators can be selected with `SafeTabularView(text, delimiter=";")`
+or `delimiter="|"`. Quotes and line breaks cannot be delimiters. Projection, sanitization,
+row limits and cell limits are identical for every delimiter.
+
 ---
 
 ## Security Properties
