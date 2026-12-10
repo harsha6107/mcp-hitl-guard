@@ -89,6 +89,30 @@ def test_redis_replay_store_atomic_set_nx_px_and_prefix_normalization() -> None:
     ]
 
 
+def test_redis_hash_tag_changes_only_the_key_namespace() -> None:
+    clock = FakeClock()
+    client = FakeRedisClient(clock)
+    plain = RedisReplayStore(client, clock=clock)
+    tagged = RedisReplayStore(client, hash_tag="shared", clock=clock)
+    assert plain.key_for("nonce") == "mcp_hitl_guard:replay:nonce"
+    assert tagged.key_for("nonce") == "{shared}:mcp_hitl_guard:replay:nonce"
+    assert tagged.key_for("another") == "{shared}:mcp_hitl_guard:replay:another"
+    assert tagged.mark_used("nonce", clock() + 5) is True
+    assert tagged.mark_used("nonce", clock() + 5) is False
+    assert client.calls[-1] == SetCall(
+        name="{shared}:mcp_hitl_guard:replay:nonce", value="1", px=5_000, nx=True
+    )
+    assert RedisReplayStore(client, key_prefix="custom::", hash_tag="shared").key_for("n") == (
+        "{shared}:custom:n"
+    )
+
+
+@pytest.mark.parametrize("hash_tag", ["", " ", "{tag}", "tag}", "{tag"])
+def test_invalid_redis_hash_tags(hash_tag: str) -> None:
+    with pytest.raises(ValueError, match="hash_tag"):
+        RedisReplayStore(FakeRedisClient(FakeClock()), hash_tag=hash_tag)
+
+
 def test_redis_replay_store_ttl_expiration_and_min_ttl_floor() -> None:
     clock = FakeClock()
     fake_redis = FakeRedisClient(clock)
@@ -193,7 +217,10 @@ def test_redis_replay_store_from_url_missing_dependency(monkeypatch: pytest.Monk
         RedisReplayStore.from_url("redis://localhost:6379/0")
 
 
-def test_redis_replay_store_from_url_builds_client(monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.parametrize("hash_tag", [None, "cluster"])
+def test_redis_replay_store_from_url_builds_client(
+    monkeypatch: pytest.MonkeyPatch, hash_tag: str | None
+) -> None:
     clock = FakeClock()
     fake_redis = FakeRedisClient(clock)
     captured: dict[str, Any] = {}
@@ -214,6 +241,7 @@ def test_redis_replay_store_from_url_builds_client(monkeypatch: pytest.MonkeyPat
     store = RedisReplayStore.from_url(
         "redis://localhost:6379/1",
         key_prefix="hitl:prod",
+        hash_tag=hash_tag,
         min_ttl_ms=500,
         clock=clock,
         socket_timeout=2.0,
@@ -224,7 +252,7 @@ def test_redis_replay_store_from_url_builds_client(monkeypatch: pytest.MonkeyPat
     }
     assert store.mark_used("n-from-url", clock() + 5.0) is True
     assert fake_redis.calls[-1] == SetCall(
-        name="hitl:prod:n-from-url",
+        name="hitl:prod:n-from-url" if hash_tag is None else "{cluster}:hitl:prod:n-from-url",
         value="1",
         px=5_000,
         nx=True,

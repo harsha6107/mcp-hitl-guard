@@ -28,6 +28,10 @@ class RedisReplayStore:
 
     Safe for multi-worker ASGI/WSGI MCP deployments where workers must share replay protection
     without relying on process-local memory.
+
+    ``hash_tag`` optionally prefixes keys with ``{tag}:`` for Redis Cluster / Valkey
+    slot affinity. Omit it to preserve the existing key format. This controls key
+    names only; supply a client configured for your deployment.
     """
 
     def __init__(
@@ -35,6 +39,7 @@ class RedisReplayStore:
         client: RedisSetClient,
         *,
         key_prefix: str = "mcp_hitl_guard:replay",
+        hash_tag: str | None = None,
         min_ttl_ms: int = 1_000,
         ttl_margin_ms: int = 0,
         clock: Callable[[], float] = time.time,
@@ -42,6 +47,8 @@ class RedisReplayStore:
         normalized_prefix = key_prefix.strip().rstrip(":")
         if not normalized_prefix:
             raise ValueError("key_prefix must be non-empty.")
+        if hash_tag is not None and (not hash_tag.strip() or "{" in hash_tag or "}" in hash_tag):
+            raise ValueError("hash_tag must be non-blank and contain no braces.")
         if min_ttl_ms < 1:
             raise ValueError("min_ttl_ms must be >= 1.")
         if ttl_margin_ms < 0:
@@ -49,6 +56,7 @@ class RedisReplayStore:
 
         self._client = client
         self._key_prefix = normalized_prefix
+        self._hash_tag = hash_tag
         self._min_ttl_ms = min_ttl_ms
         self._ttl_margin_ms = ttl_margin_ms
         self._clock = clock
@@ -59,6 +67,7 @@ class RedisReplayStore:
         url: str,
         *,
         key_prefix: str = "mcp_hitl_guard:replay",
+        hash_tag: str | None = None,
         min_ttl_ms: int = 1_000,
         ttl_margin_ms: int = 0,
         clock: Callable[[], float] = time.time,
@@ -80,6 +89,7 @@ class RedisReplayStore:
         return cls(
             client,
             key_prefix=key_prefix,
+            hash_tag=hash_tag,
             min_ttl_ms=min_ttl_ms,
             ttl_margin_ms=ttl_margin_ms,
             clock=clock,
@@ -91,10 +101,11 @@ class RedisReplayStore:
         return self._key_prefix
 
     def key_for(self, nonce: str) -> str:
-        """Build the namespaced Redis key ``<prefix>:<nonce>``."""
+        """Build ``<prefix>:<nonce>``, optionally preceded by ``{hash_tag}:``."""
         if not nonce or not nonce.strip():
             raise ValueError("nonce must be non-empty.")
-        return f"{self._key_prefix}:{nonce}"
+        key = f"{self._key_prefix}:{nonce}"
+        return f"{{{self._hash_tag}}}:{key}" if self._hash_tag is not None else key
 
     def mark_used(self, nonce: str, expires_at: float) -> bool:
         """Atomically record ``nonce`` until ``expires_at`` via ``SET <key> 1 NX PX <ttl_ms>``.
