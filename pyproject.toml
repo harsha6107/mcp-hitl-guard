@@ -41,6 +41,7 @@ redis = [
   "redis>=5.0.0",
 ]
 dev = [
+  "hypothesis>=6.168.5",
   "mypy>=1.11.0",
   "pytest>=8.0.0",
   "pytest-asyncio>=0.24.0",
