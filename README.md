@@ -105,6 +105,9 @@ payload = view.format_json("6204-2RS bearing", limit=5)
 
 ## Security Properties
 
+See the [threat model](docs/threat-model.md) for each primitive's trust boundaries,
+assumptions and explicit non-goals, including what token signing does not establish.
+
 | Threat | Mitigation in `mcp-hitl-guard` |
 | :--- | :--- |
 | **Argument tampering after approval** | Canonical JSON SHA-256 digest (`sha`) inside signed token payload (`PayloadMismatchError`) |
