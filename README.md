@@ -105,6 +105,10 @@ payload = view.format_json("6204-2RS bearing", limit=5)
 
 ## Security Properties
 
+The optional [Casbin adapter](docs/casbin.md) maps actor, workspace and permission
+to a domain-aware enforcer and denies access on decision errors. Install the
+`casbin` extra to load model/policy files, or supply an existing enforcer.
+
 | Threat | Mitigation in `mcp-hitl-guard` |
 | :--- | :--- |
 | **Argument tampering after approval** | Canonical JSON SHA-256 digest (`sha`) inside signed token payload (`PayloadMismatchError`) |
