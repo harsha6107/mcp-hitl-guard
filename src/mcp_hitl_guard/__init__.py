@@ -1,6 +1,7 @@
 """Stateless human-in-the-loop tokens, ReBAC scope guards, and safe tabular search for MCP."""
 
 from mcp_hitl_guard.decorators import guard_mcp_write
+from mcp_hitl_guard.jsonl import SafeJsonlView
 from mcp_hitl_guard.scope import (
     AccessPolicy,
     ScopeContext,
@@ -38,6 +39,7 @@ __all__ = [
     "ReplayDetectedError",
     "ReplayStore",
     "SafeTabularView",
+    "SafeJsonlView",
     "ScopeContext",
     "ScopeSecurityError",
     "SignedConfirmationManager",
