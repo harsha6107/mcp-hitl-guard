@@ -105,6 +105,10 @@ payload = view.format_json("6204-2RS bearing", limit=5)
 
 ## Security Properties
 
+See the [runnable purchase-order MCP example](examples/README.md) for a local
+two-step confirmation flow, workspace pinning and projected catalog search using
+the official Python MCP SDK.
+
 | Threat | Mitigation in `mcp-hitl-guard` |
 | :--- | :--- |
 | **Argument tampering after approval** | Canonical JSON SHA-256 digest (`sha`) inside signed token payload (`PayloadMismatchError`) |
