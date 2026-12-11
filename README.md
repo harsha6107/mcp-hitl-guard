@@ -105,6 +105,10 @@ payload = view.format_json("6204-2RS bearing", limit=5)
 
 ## Security Properties
 
+The optional [PostgreSQL replay store](docs/postgres.md) uses a shared nonce primary
+key and transactional `INSERT ... ON CONFLICT` to coordinate redemption across
+workers. See its connection-ownership and schema-setup requirements before use.
+
 | Threat | Mitigation in `mcp-hitl-guard` |
 | :--- | :--- |
 | **Argument tampering after approval** | Canonical JSON SHA-256 digest (`sha`) inside signed token payload (`PayloadMismatchError`) |
