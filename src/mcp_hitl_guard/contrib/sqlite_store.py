@@ -9,6 +9,8 @@ from collections.abc import Callable
 from pathlib import Path
 from types import TracebackType
 
+_DELETE_EXPIRED = "DELETE FROM redeemed_nonces WHERE expires_at <= ?"
+
 
 class SQLiteReplayStore:
     """Thread-safe SQLite WAL persistent replay store with lazy expiration pruning."""
@@ -61,15 +63,28 @@ class SQLiteReplayStore:
         """Record `nonce` until `expires_at`; return True if fresh or False if replayed."""
         now = self._clock()
         with self._lock, self._conn:
-            self._conn.execute(
-                "DELETE FROM redeemed_nonces WHERE expires_at <= ?",
-                (now,),
-            )
+            self._conn.execute(_DELETE_EXPIRED, (now,))
             cursor = self._conn.execute(
                 "INSERT OR IGNORE INTO redeemed_nonces(nonce, expires_at) VALUES (?, ?)",
                 (nonce, float(expires_at)),
             )
             return cursor.rowcount == 1
+
+    def prune_expired(self, *, now: float | None = None) -> int:
+        """Delete nonces expiring at or before `now` and return the number removed."""
+        cutoff = self._clock() if now is None else now
+        with self._lock, self._conn:
+            return self._conn.execute(_DELETE_EXPIRED, (cutoff,)).rowcount
+
+    def active_count(self, *, now: float | None = None) -> int:
+        """Count nonces expiring strictly after `now` without modifying the store."""
+        cutoff = self._clock() if now is None else now
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT COUNT(*) FROM redeemed_nonces WHERE expires_at > ?",
+                (cutoff,),
+            ).fetchone()
+            return int(row[0])
 
     def close(self) -> None:
         """Close the underlying SQLite connection."""

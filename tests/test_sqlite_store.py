@@ -136,3 +136,32 @@ def test_sqlite_store_mark_used_after_close_raises_programming_error(tmp_path: P
     store.close()
     with pytest.raises(sqlite3.ProgrammingError):
         store.mark_used("after-close", 1_000.0)
+
+
+def test_sqlite_store_counts_and_prunes_expired_nonces(tmp_path: Path) -> None:
+    db_file = tmp_path / "maintenance.db"
+    with SQLiteReplayStore(db_file, clock=lambda: 100.0) as store:
+        assert store.active_count() == 0
+        assert store.mark_used("expires-first", 110.0)
+        assert store.mark_used("expires-at-cutoff", 120.0)
+        assert store.mark_used("stays-active", 130.0)
+
+        assert store.active_count() == 3
+        assert store.active_count(now=120.0) == 1
+        assert store.prune_expired() == 0
+        assert store.prune_expired(now=120.0) == 2
+        assert store.prune_expired(now=120.0) == 0
+
+    with SQLiteReplayStore(db_file, clock=lambda: 120.0) as store:
+        assert store.active_count(now=100.0) == 1
+        assert not store.mark_used("stays-active", 130.0)
+
+
+def test_sqlite_store_maintenance_after_close() -> None:
+    store = SQLiteReplayStore(":memory:")
+    store.close()
+
+    with pytest.raises(sqlite3.ProgrammingError):
+        store.active_count()
+    with pytest.raises(sqlite3.ProgrammingError):
+        store.prune_expired()
