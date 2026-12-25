@@ -5,10 +5,13 @@ from __future__ import annotations
 import csv
 import io
 import json
+import os
 import re
+import stat
 import string
 from collections.abc import Sequence
 from dataclasses import asdict, dataclass
+from pathlib import Path
 
 # Escaping punctuation keeps cell text literal inside a Markdown table.
 _MARKDOWN_ESCAPES = str.maketrans({char: "\\" + char for char in string.punctuation})
@@ -112,6 +115,52 @@ class SafeTabularView:
 
         return cls(
             csv_text,
+            delimiter=delimiter,
+            allowed_columns=allowed_columns,
+            max_rows_scanned=max_rows_scanned,
+            max_cell_chars=max_cell_chars,
+        )
+
+    @classmethod
+    def from_path(
+        cls,
+        path: str | os.PathLike[str],
+        *,
+        max_bytes: int = 5_000_000,
+        delimiter: str = ",",
+        allowed_columns: Sequence[str] | None = None,
+        max_rows_scanned: int = 25_000,
+        max_cell_chars: int = 200,
+    ) -> SafeTabularView:
+        """Safely load a regular UTF-8 CSV/TSV file from disk within ``max_bytes``."""
+        if max_bytes < 1:
+            raise ValueError("max_bytes must be >= 1")
+        target = Path(path)
+        flags = os.O_RDONLY
+        if hasattr(os, "O_BINARY"):
+            flags |= os.O_BINARY
+        if hasattr(os, "O_NONBLOCK"):
+            flags |= os.O_NONBLOCK
+        try:
+            fd = os.open(target, flags)
+        except IsADirectoryError:
+            raise ValueError("Tabular path must be a regular file.") from None
+        except PermissionError:
+            if target.is_dir():
+                raise ValueError("Tabular path must be a regular file.") from None
+            raise
+
+        with os.fdopen(fd, "rb") as fp:
+            st = os.fstat(fp.fileno())
+            if not stat.S_ISREG(st.st_mode):
+                raise ValueError("Tabular path must be a regular file.")
+            if st.st_size > max_bytes:
+                raise ValueError("Tabular input exceeds max_bytes.")
+            data = fp.read(max_bytes + 1)
+
+        return cls.from_bytes(
+            data,
+            max_bytes=max_bytes,
             delimiter=delimiter,
             allowed_columns=allowed_columns,
             max_rows_scanned=max_rows_scanned,
