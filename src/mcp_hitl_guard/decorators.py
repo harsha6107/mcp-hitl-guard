@@ -75,8 +75,15 @@ def guard_mcp_write(
             ctx = context_getter()
             token, payload_args = _bind_clean_arguments(sig, args, kwargs, token_param=token_param)
 
-            req_ws_raw = payload_args.get(workspace_param)
-            req_ws = req_ws_raw if isinstance(req_ws_raw, str) else None
+            if workspace_param in payload_args:
+                req_ws_raw = payload_args.get(workspace_param)
+                if req_ws_raw is not None and not isinstance(req_ws_raw, str):
+                    raise TypeError(
+                        f"{workspace_param} must be str | None, got {type(req_ws_raw).__name__}."
+                    )
+                req_ws = req_ws_raw
+            else:
+                req_ws = None
             pinned_ws = enforce_active_workspace(
                 ctx,
                 requested_workspace_id=req_ws,
