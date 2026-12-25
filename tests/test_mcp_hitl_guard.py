@@ -15,6 +15,7 @@ from mcp_hitl_guard import (
     InvalidSignatureError,
     PayloadMismatchError,
     ReplayDetectedError,
+    ReplayStoreFullError,
     SafeTabularView,
     ScopeContext,
     SignedConfirmationManager,
@@ -176,13 +177,21 @@ def test_tampered_arguments_context_and_signature_rejected() -> None:
         )
 
 
-def test_replay_store_bounded_eviction() -> None:
+def test_replay_store_full_refuses_instead_of_evicting() -> None:
     clock = FakeClock()
     store = InMemoryReplayStore(max_entries=2, clock=clock)
     assert store.mark_used("n1", clock() + 10.0) is True
     assert store.mark_used("n2", clock() + 20.0) is True
-    assert store.mark_used("n3", clock() + 30.0) is True  # evicts oldest (n1)
+    # Full of unexpired nonces: a fresh nonce is refused, nothing evicted.
+    with pytest.raises(ReplayStoreFullError):
+        store.mark_used("n3", clock() + 30.0)
+    # The refused nonce was not recorded, and existing nonces still
+    # report as replays while the store is full.
+    assert store.mark_used("n1", clock() + 10.0) is False
     assert store.mark_used("n2", clock() + 20.0) is False
+    # Capacity frees as entries expire.
+    clock.advance(11.0)
+    assert store.mark_used("n3", clock() + 30.0) is True
 
 
 def test_workspace_scope_pinning_and_rebac_policy() -> None:

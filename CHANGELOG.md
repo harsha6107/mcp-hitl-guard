@@ -6,6 +6,13 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Changed
+- `InMemoryReplayStore` now refuses a fresh redemption with the new exported
+  `ReplayStoreFullError` when it holds `max_entries` unexpired nonces, instead of
+  evicting the nonce closest to expiry (which let that token be redeemed twice).
+  Expired nonces are still pruned first, and a replay while full still returns
+  `False` (#85).
+
 ## [0.3.2] - 2026-12-20
 
 ### Added

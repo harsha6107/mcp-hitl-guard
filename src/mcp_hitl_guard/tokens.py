@@ -37,6 +37,10 @@ class ReplayDetectedError(ConfirmationError):
     """Raised when a single-use confirmation token nonce has already been redeemed."""
 
 
+class ReplayStoreFullError(ConfirmationError):
+    """Raised when the replay store is full of unexpired nonces and refuses a fresh one."""
+
+
 class ReplayStore(Protocol):
     """Pluggable single-use nonce store preventing confirmation token replay attacks."""
 
@@ -47,10 +51,11 @@ class ReplayStore(Protocol):
 class InMemoryReplayStore:
     """Thread-safe bounded in-memory replay store with lazy expiration pruning.
 
-    When `max_entries` unexpired nonces are held, recording another evicts the one
-    closest to expiry. The token for an evicted nonce can be redeemed again until it
-    expires, so size `max_entries` above the number of redemptions expected within your
-    longest token TTL, or use a persistent store that keeps every nonce until expiry.
+    Expired nonces are pruned on each call. When the store still holds
+    ``max_entries`` unexpired nonces, a fresh nonce is refused with
+    :class:`ReplayStoreFullError` instead of evicting one, so a redeemed
+    token can never be accepted twice within one process. Busy servers
+    should raise ``max_entries`` or use a shared store.
     """
 
     def __init__(
@@ -75,8 +80,10 @@ class InMemoryReplayStore:
             if nonce in self._seen:
                 return False
             if len(self._seen) >= self._max_entries:
-                oldest_key = min(self._seen, key=lambda k: self._seen[k])
-                del self._seen[oldest_key]
+                raise ReplayStoreFullError(
+                    "Replay store is full of unexpired nonces; refusing redemption "
+                    "rather than evicting one. Raise max_entries or use a shared store."
+                )
             self._seen[nonce] = expires_at
             return True
 

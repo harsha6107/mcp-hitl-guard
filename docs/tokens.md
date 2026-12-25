@@ -79,14 +79,14 @@ guide for deployment considerations. A successful redemption consumes the token
 before executing the write; it does not make the business transaction exactly once.
 
 `InMemoryReplayStore` holds at most `max_entries` nonces (10,000 by default). When it
-is full of unexpired nonces, recording another evicts the one closest to expiry, and
-the token for that evicted nonce can be redeemed again until it expires. Set
-`max_entries` above the number of redemptions you expect within your longest token
-TTL, or use a shared Redis or PostgreSQL store on busy servers.
+is full of unexpired nonces, it refuses new redemptions with `ReplayStoreFullError`
+until entries expire. Set `max_entries` above the number of redemptions you expect
+within your longest token TTL, or use a shared Redis or PostgreSQL store on busy
+servers.
 
 ## Verification errors
 
-All four exceptions derive from `ConfirmationError`.
+All five exceptions derive from `ConfirmationError`.
 
 | Exception | Cause |
 | --- | --- |
@@ -94,6 +94,7 @@ All four exceptions derive from `ConfirmationError`.
 | `ExpiredTokenError` | The verification clock has reached or passed the expiry time. |
 | `PayloadMismatchError` | The current tool, workspace, actor or canonical argument digest differs from the token. |
 | `ReplayDetectedError` | The replay store reports that this nonce was already redeemed. |
+| `ReplayStoreFullError` | `InMemoryReplayStore` holds `max_entries` unexpired nonces and refuses a fresh redemption rather than evicting one; retry after entries expire, raise `max_entries`, or use a shared store. |
 
 Reject the write on verification failure. If the request changes or the token
 expires, show the new request and obtain fresh approval. Never automatically run
