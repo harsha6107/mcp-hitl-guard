@@ -30,13 +30,14 @@ def test_sync_guard_rejects_non_str_workspace_param(bad_ws: object) -> None:
         called = True
         return f"ok:{workspace_id}"
 
-    with pytest.raises(TypeError, match=f"workspace_id must be str \\| None, got {type(bad_ws).__name__}\\."):
+    err_pat = f"workspace_id must be str \\| None, got {type(bad_ws).__name__}\\."
+    with pytest.raises(TypeError, match=err_pat):
         write_item(workspace_id=bad_ws)
     assert called is False
 
     challenge = write_item(workspace_id="ws_main")
     token = challenge["confirmation_token"]
-    with pytest.raises(TypeError, match=f"workspace_id must be str \\| None, got {type(bad_ws).__name__}\\."):
+    with pytest.raises(TypeError, match=err_pat):
         write_item(workspace_id=bad_ws, confirmation_token=token)
     assert called is False
 
@@ -53,12 +54,13 @@ def test_async_guard_rejects_non_str_workspace_param(bad_ws: object) -> None:
         return f"ok:{workspace_id}"
 
     async def _run() -> None:
-        with pytest.raises(TypeError, match=f"workspace_id must be str \\| None, got {type(bad_ws).__name__}\\."):
+        err_pat = f"workspace_id must be str \\| None, got {type(bad_ws).__name__}\\."
+        with pytest.raises(TypeError, match=err_pat):
             await write_item(workspace_id=bad_ws)
 
         challenge = await write_item(workspace_id="ws_main")
         token = challenge["confirmation_token"]
-        with pytest.raises(TypeError, match=f"workspace_id must be str \\| None, got {type(bad_ws).__name__}\\."):
+        with pytest.raises(TypeError, match=err_pat):
             await write_item(workspace_id=bad_ws, confirmation_token=token)
 
     asyncio.run(_run())
@@ -76,7 +78,9 @@ def test_guard_preserves_valid_and_omitted_workspace_param() -> None:
     assert write_item(confirmation_token=c1["confirmation_token"]) == "ok:ws_main"
 
     c2 = write_item(workspace_id=None)
-    assert write_item(workspace_id=None, confirmation_token=c2["confirmation_token"]) == "ok:ws_main"
+    t2 = c2["confirmation_token"]
+    assert write_item(workspace_id=None, confirmation_token=t2) == "ok:ws_main"
 
     c3 = write_item(workspace_id="ws_main")
-    assert write_item(workspace_id="ws_main", confirmation_token=c3["confirmation_token"]) == "ok:ws_main"
+    t3 = c3["confirmation_token"]
+    assert write_item(workspace_id="ws_main", confirmation_token=t3) == "ok:ws_main"
