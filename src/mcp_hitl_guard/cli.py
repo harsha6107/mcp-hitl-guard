@@ -17,6 +17,8 @@ from importlib import metadata
 
 from mcp_hitl_guard import __version__
 
+_MAX_STDIN_CHARS = 16_384
+
 
 def _version() -> str:
     try:
@@ -59,6 +61,17 @@ def _inspect(token: str, secret_env: str, as_json: bool = False) -> int:
     secret = os.environ.get(secret_env)
     if not secret:
         return _fail(f"environment variable {secret_env} is not set or empty", 2, as_json)
+
+    if token == "-":
+        try:
+            raw = sys.stdin.read(_MAX_STDIN_CHARS + 1)
+        except (OSError, ValueError):
+            return _fail("could not read token from stdin", 1, as_json)
+        if len(raw) > _MAX_STDIN_CHARS:
+            return _fail(f"stdin exceeds {_MAX_STDIN_CHARS} characters", 1, as_json)
+        token = raw.strip()
+        if not token or any(char.isspace() for char in token):
+            return _fail("stdin must contain a single token without whitespace", 1, as_json)
 
     parts = token.split(".")
     if len(parts) != 3 or parts[0] != "hitl1" or not parts[1] or not parts[2]:
@@ -133,7 +146,9 @@ def main(argv: Sequence[str] | None = None) -> int:
         "inspect",
         help="Decode a confirmation token and verify its signature and expiry.",
     )
-    inspect_parser.add_argument("token", help="The confirmation token to inspect.")
+    inspect_parser.add_argument(
+        "token", help="The confirmation token to inspect, or '-' to read it from stdin."
+    )
     inspect_parser.add_argument(
         "--json",
         action="store_true",
