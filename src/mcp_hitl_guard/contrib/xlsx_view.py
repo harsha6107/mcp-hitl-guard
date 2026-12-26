@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import importlib
 import io
+import os
 import re
+import stat
 import zipfile
 from collections.abc import Sequence
 from datetime import date, datetime, time
@@ -39,7 +41,7 @@ def _cell_text(value: object) -> str:
     return str(value)
 
 
-def _validate_package(data: bytes, *, max_uncompressed_bytes: int) -> None:
+def _validate_package(data: bytes, *, max_entries: int, max_uncompressed_bytes: int) -> None:
     """Refuse macros, external links, and oversized or malformed OOXML packages.
 
     This inspects only the zip directory plus the content-types and relationship
@@ -53,24 +55,35 @@ def _validate_package(data: bytes, *, max_uncompressed_bytes: int) -> None:
     with archive:
         infos = archive.infolist()
         names = [info.filename.lower() for info in infos]
+        if len(infos) > max_entries:
+            raise ValueError("XLSX package exceeds max_entries.")
         if len(set(names)) != len(names):
             raise ValueError("XLSX package contains duplicate parts.")
         if "[content_types].xml" not in names or "xl/workbook.xml" not in names:
             raise ValueError("XLSX package is missing required workbook parts.")
         if any(info.flag_bits & 0x1 for info in infos):
             raise ValueError("Encrypted XLSX packages are not accepted.")
-        if sum(info.file_size for info in infos) > max_uncompressed_bytes:
-            raise ValueError("XLSX package exceeds max_uncompressed_bytes.")
         if any(name.startswith(_FORBIDDEN_PARTS) for name in names):
             raise ValueError("XLSX macros, embedded objects, and external links are refused.")
 
+        total_uncompressed = 0
         for info, name in zip(infos, names, strict=True):
+            entry = bytearray() if name == "[content_types].xml" or name.endswith(".rels") else None
+            with archive.open(info) as stream:
+                while chunk := stream.read(64 * 1024):
+                    total_uncompressed += len(chunk)
+                    if total_uncompressed > max_uncompressed_bytes:
+                        raise ValueError("XLSX package exceeds max_uncompressed_bytes.")
+                    if entry is not None:
+                        entry.extend(chunk)
             if name == "[content_types].xml":
-                content_types = archive.read(info).lower()
+                assert entry is not None
+                content_types = bytes(entry).lower()
                 if b"macroenabled" in content_types or b"vbaproject" in content_types:
                     raise ValueError("Macro-enabled workbooks are refused.")
             elif name.endswith(".rels"):
-                relationships = archive.read(info).lower()
+                assert entry is not None
+                relationships = bytes(entry).lower()
                 if b"externallink" in relationships or _EXTERNAL_REL_RE.search(relationships):
                     raise ValueError("XLSX external links are refused.")
 
@@ -99,6 +112,7 @@ class SafeXlsxView:
         max_columns: int = 64,
         max_cell_chars: int = 200,
         max_file_bytes: int = 10_000_000,
+        max_entries: int = 256,
         max_uncompressed_bytes: int = 50_000_000,
     ) -> None:
         if max_sheets < 1:
@@ -111,10 +125,16 @@ class SafeXlsxView:
             raise ValueError("max_cell_chars must be >= 8")
         if max_file_bytes < 1 or max_uncompressed_bytes < 1:
             raise ValueError("max_file_bytes and max_uncompressed_bytes must be >= 1")
+        if max_entries < 1:
+            raise ValueError("max_entries must be >= 1")
         if len(xlsx_bytes) > max_file_bytes:
             raise ValueError("XLSX input exceeds max_file_bytes.")
 
-        _validate_package(xlsx_bytes, max_uncompressed_bytes=max_uncompressed_bytes)
+        _validate_package(
+            xlsx_bytes,
+            max_entries=max_entries,
+            max_uncompressed_bytes=max_uncompressed_bytes,
+        )
 
         try:
             openpyxl = importlib.import_module("openpyxl")
@@ -151,6 +171,30 @@ class SafeXlsxView:
             )
         finally:
             workbook.close()
+
+    @classmethod
+    def from_path(
+        cls,
+        path: str | os.PathLike[str],
+        *,
+        max_file_bytes: int = 10_000_000,
+        **kwargs: Any,
+    ) -> SafeXlsxView:
+        """Load a regular file with a bounded read before validating the package."""
+        if max_file_bytes < 1:
+            raise ValueError("max_file_bytes must be >= 1")
+        try:
+            mode = os.stat(path).st_mode
+        except OSError as exc:
+            raise ValueError("XLSX path could not be read.") from exc
+        if not stat.S_ISREG(mode):
+            raise ValueError("XLSX path must be a regular file.")
+        try:
+            with open(path, "rb") as stream:
+                data = stream.read(max_file_bytes + 1)
+        except OSError as exc:
+            raise ValueError("XLSX path could not be read.") from exc
+        return cls(data, max_file_bytes=max_file_bytes, **kwargs)
 
     def _select_sheet(self, raw_sheet_names: list[str], sheet_name: str | None) -> str:
         if sheet_name is None:

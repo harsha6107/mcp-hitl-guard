@@ -1,9 +1,12 @@
 import io
 import json
+import os
+import struct
 import sys
 import zipfile
 from collections.abc import Mapping, Sequence
 from datetime import date
+from pathlib import Path
 
 import pytest
 from openpyxl import Workbook
@@ -36,6 +39,29 @@ def repackage(data: bytes, *, add: Mapping[str, bytes] | None = None) -> bytes:
         for name, content in replacements.items():
             target.writestr(name, content)
     return buffer.getvalue()
+
+
+def spoof_uncompressed_size(data: bytes, *, part: str, declared_size: int) -> bytes:
+    """Patch the local and central ZIP size fields while retaining compressed data."""
+    marker = part.encode()
+    result = bytearray(data)
+    cursor = 0
+    patched = 0
+    while True:
+        offset = data.find(marker, cursor)
+        if offset < 0:
+            break
+        cursor = offset + len(marker)
+        for signature, size_offset in ((b"PK\x03\x04", 22), (b"PK\x01\x02", 24)):
+            header = data.rfind(signature, 0, offset)
+            if header >= 0 and offset - header < 256:
+                result[header + size_offset : header + size_offset + 4] = struct.pack(
+                    "<I", declared_size
+                )
+                patched += 1
+    if patched != 2:
+        raise AssertionError(f"expected two headers for {part}, patched {patched}")
+    return bytes(result)
 
 
 def sample() -> bytes:
@@ -83,6 +109,8 @@ def test_sheet_row_column_and_cell_caps() -> None:
         SafeXlsxView(sample(), max_file_bytes=10)
     with pytest.raises(ValueError, match="max_uncompressed_bytes"):
         SafeXlsxView(sample(), max_uncompressed_bytes=10)
+    with pytest.raises(ValueError, match="max_entries"):
+        SafeXlsxView(sample(), max_entries=1)
 
     bounded = SafeXlsxView(
         make_workbook({"S": [["name"], ["x" * 50], ["second"], ["third"]]}),
@@ -110,6 +138,32 @@ def test_macros_and_external_links_are_refused() -> None:
     )
     with pytest.raises(ValueError, match="external links"):
         SafeXlsxView(repackage(sample(), add={"xl/_rels/workbook.xml.rels": external_rel}))
+
+
+def test_actual_decompressed_size_is_bounded_even_when_zipinfo_lies() -> None:
+    payload = b"A" * 4096
+    data = repackage(sample(), add={"xl/worksheets/large.xml": payload})
+    spoofed = spoof_uncompressed_size(data, part="xl/worksheets/large.xml", declared_size=1)
+    with pytest.raises(ValueError, match="max_uncompressed_bytes"):
+        SafeXlsxView(spoofed, max_uncompressed_bytes=1024)
+
+
+def test_from_path_checks_regular_files_and_bounds_reads(tmp_path: Path) -> None:
+    path = tmp_path / "sample.xlsx"
+    path.write_bytes(sample())
+    view = SafeXlsxView.from_path(path)
+    assert view.search("bearing").rows[0]["sku"] == "A-1"
+    with pytest.raises(ValueError, match="max_file_bytes"):
+        SafeXlsxView.from_path(path, max_file_bytes=10)
+    directory = tmp_path / "directory"
+    directory.mkdir()
+    with pytest.raises(ValueError, match="regular file"):
+        SafeXlsxView.from_path(directory)
+    if os.name != "nt":
+        fifo = tmp_path / "fifo"
+        os.mkfifo(fifo)
+        with pytest.raises(ValueError, match="regular file"):
+            SafeXlsxView.from_path(fifo)
 
 
 def test_malformed_and_ambiguous_workbooks_are_refused() -> None:
