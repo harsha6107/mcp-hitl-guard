@@ -6,8 +6,8 @@
 
 | Version | Supported |
 | ------- | --------- |
-| 0.3.x (latest) | Yes |
-| < 0.3 | No |
+| 0.5.x (latest) | Yes |
+| < 0.5 | No |
 
 Only the latest release receives security fixes. If you are on an older version, please upgrade before reporting, or confirm the issue still reproduces on the latest release.
 

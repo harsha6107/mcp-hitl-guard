@@ -6,6 +6,18 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-31
+
+### Added
+- `InMemoryReplayStore.prune_expired()` and `InMemoryReplayStore.active_count()` maintenance helpers (#91, #101, @rahulreddy7).
+- `SafeJsonlView.from_bytes()` with BOM handling and a `max_bytes` limit (#88, #102, @Akash-C17), and `SafeJsonlView.from_path()` for regular files (#105, #111, @wuqi296441342).
+- `SafeTabularView.from_tsv_bytes()` and `SafeTabularView.from_tsv_path()` (#108, #112, @Saksham576).
+- `mcp-hitl-guard inspect --fallback-secret-env` (repeatable) to check tokens signed with a rotated secret (#92, #103, @firefly293).
+- `mcp-hitl-guard inspect --args-json` to check whether tool arguments match the token's argument digest (#107, #110, @4104182).
+
+### Changed
+- `mcp-hitl-guard inspect` now also prints `issued_at` and `args_sha256`, in both text and `--json` output, and exits with code 1 when a token's `iat` or `sha` claim is missing or invalid (#92, #103, @firefly293).
+
 ## [0.4.0] - 2026-12-28
 
 ### Added
@@ -28,7 +40,7 @@ All notable changes to this project are documented here. The format follows
 - A non-string `workspace_param` now raises `TypeError` (#96, @elmehdibajji45-lang).
 
 ### Security
-- Confirmation token `repr` no longer exposes the secret (#71, @Ganeshredd).
+- `ConfirmationChallenge` `repr` no longer includes the signed confirmation token (#71, @Ganeshredd).
 - XLSX ZIP decompression is bounded by streamed bytes read rather than spoofable `ZipInfo` sizes (#99, @bhumika-231206).
 
 ## [0.3.2] - 2026-12-20
