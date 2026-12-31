@@ -29,7 +29,7 @@ from mcp_hitl_guard.tokens import (
     canonical_args_digest,
 )
 
-__version__ = "0.4.0"
+__version__ = "0.5.0"
 
 __all__ = [
     "AccessPolicy",

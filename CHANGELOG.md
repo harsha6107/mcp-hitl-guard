@@ -6,6 +6,8 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-31
+
 ### Added
 - `InMemoryReplayStore.prune_expired()` and `InMemoryReplayStore.active_count()` maintenance helpers (#91, #101, @rahulreddy7).
 - `SafeJsonlView.from_bytes()` with BOM handling and a `max_bytes` limit (#88, #102, @Akash-C17), and `SafeJsonlView.from_path()` for regular files (#105, #111, @wuqi296441342).
