@@ -227,8 +227,9 @@ def test_inspect_non_finite_or_overflow_exp_returns_exit_1(
         (["--help"], "inspect"),
         (["inspect", "--help"], "--secret-env"),
         (["inspect", "--help"], "--fallback-secret-env"),
+        (["inspect", "--help"], "--args-json"),
     ],
-    ids=["top-level", "inspect", "inspect-fallback"],
+    ids=["top-level", "inspect", "inspect-fallback", "inspect-args-json"],
 )
 def test_cli_help(
     argv: list[str],
@@ -702,3 +703,202 @@ def test_inspect_empty_fallback_env_name_returns_exit_2(
     assert captured.out == ""
     assert captured.err == "error: environment variable  is not set or empty\n"
     assert SECRET not in captured.err
+
+
+def _issue_challenge_with_args(
+    arguments: dict[str, object],
+    *,
+    secret: str = SECRET,
+    clock_offset: float = 0.0,
+) -> ConfirmationChallenge:
+    manager = SignedConfirmationManager(
+        secret,
+        ttl_seconds=300.0,
+        clock=lambda: time.time() + clock_offset,
+    )
+    return manager.issue(
+        tool_name="approve_po",
+        arguments=arguments,
+        workspace_id="ws_1",
+        actor_id="user_9",
+    )
+
+
+@pytest.mark.parametrize("as_json", [False, True], ids=["text", "json"])
+def test_inspect_args_json_match_key_order_independent(
+    as_json: bool,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    monkeypatch.setenv(SECRET_ENV, SECRET)
+    challenge = _issue_challenge_with_args(
+        {"order_id": "PO-104", "meta": {"region": "eu", "note": "café"}}
+    )
+    reordered = json.dumps(
+        {"meta": {"note": "café", "region": "eu"}, "order_id": "PO-104"},
+        ensure_ascii=False,
+    )
+    argv = [
+        "inspect",
+        challenge.token,
+        "--secret-env",
+        SECRET_ENV,
+        "--args-json",
+        reordered,
+    ]
+    if as_json:
+        argv.append("--json")
+
+    exit_code = main(argv)
+
+    captured = capsys.readouterr()
+    assert exit_code == 0
+    assert captured.err == ""
+    assert SECRET not in captured.out
+    if as_json:
+        data = json.loads(captured.out)
+        assert data["args_match"] is True
+        assert data["status"] == "valid"
+        assert data["signature_valid"] is True
+    else:
+        assert "args_match: true\n" in captured.out
+        assert "status: valid\n" in captured.out
+
+
+@pytest.mark.parametrize("as_json", [False, True], ids=["text", "json"])
+def test_inspect_args_json_mismatch_returns_exit_1(
+    as_json: bool,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    monkeypatch.setenv(SECRET_ENV, SECRET)
+    challenge = _issue_challenge_with_args({"order_id": "PO-104", "amount": 100})
+    sensitive_value = "TOP-SECRET-PAYLOAD-VALUE"
+    mismatched = json.dumps({"order_id": "PO-104", "amount": 999, "note": sensitive_value})
+    argv = [
+        "inspect",
+        challenge.token,
+        "--secret-env",
+        SECRET_ENV,
+        "--args-json",
+        mismatched,
+    ]
+    if as_json:
+        argv.append("--json")
+
+    exit_code = main(argv)
+
+    captured = capsys.readouterr()
+    assert exit_code == 1
+    assert captured.err == ""
+    assert SECRET not in captured.out
+    assert sensitive_value not in captured.out
+    if as_json:
+        data = json.loads(captured.out)
+        assert data["args_match"] is False
+        assert data["signature_valid"] is True
+        assert data["status"] == "args mismatch"
+    else:
+        assert "args_match: false\n" in captured.out
+        assert "signature: valid\n" in captured.out
+        assert "status: args mismatch\n" in captured.out
+
+
+@pytest.mark.parametrize("as_json", [False, True], ids=["text", "json"])
+@pytest.mark.parametrize(
+    ("signing_secret", "clock_offset", "expected_status"),
+    [
+        (SECRET, -3600.0, "expired"),
+        ("wrong-secret-value-at-least-16-b", 0.0, "invalid signature"),
+    ],
+    ids=["expired-beats-mismatch", "invalid-sig-beats-mismatch"],
+)
+def test_inspect_args_json_status_precedence(
+    signing_secret: str,
+    clock_offset: float,
+    expected_status: str,
+    as_json: bool,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    monkeypatch.setenv(SECRET_ENV, SECRET)
+    challenge = _issue_challenge_with_args(
+        {"order_id": "PO-104"},
+        secret=signing_secret,
+        clock_offset=clock_offset,
+    )
+    argv = [
+        "inspect",
+        challenge.token,
+        "--secret-env",
+        SECRET_ENV,
+        "--args-json",
+        '{"order_id": "DIFFERENT"}',
+    ]
+    if as_json:
+        argv.append("--json")
+
+    exit_code = main(argv)
+
+    captured = capsys.readouterr()
+    assert exit_code == 1
+    assert captured.err == ""
+    if as_json:
+        data = json.loads(captured.out)
+        assert data["args_match"] is False
+        assert data["status"] == expected_status
+    else:
+        assert "args_match: false\n" in captured.out
+        assert f"status: {expected_status}\n" in captured.out
+
+
+@pytest.mark.parametrize(
+    "bad_json",
+    [
+        "not-json-secret-value",
+        "[]",
+        '"a-string"',
+        "123",
+        "true",
+        "null",
+        '{"x": NaN}',
+        '{"x": Infinity}',
+        '{"x": -Infinity}',
+    ],
+    ids=[
+        "invalid-json",
+        "array",
+        "string",
+        "number",
+        "bool",
+        "null",
+        "nan",
+        "infinity",
+        "neg-infinity",
+    ],
+)
+@pytest.mark.parametrize("as_json", [False, True], ids=["text", "json"])
+def test_inspect_invalid_args_json_returns_exit_2(
+    bad_json: str,
+    as_json: bool,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    monkeypatch.setenv(SECRET_ENV, SECRET)
+    token = _issue_token()
+    argv = ["inspect", token, "--secret-env", SECRET_ENV, "--args-json", bad_json]
+    if as_json:
+        argv.append("--json")
+
+    exit_code = main(argv)
+
+    captured = capsys.readouterr()
+    assert exit_code == 2
+    assert captured.out == ""
+    assert SECRET not in captured.err
+    assert "not-json-secret-value" not in captured.err
+    if as_json:
+        err = json.loads(captured.err)["error"]
+        assert "--args-json" in err
+    else:
+        assert captured.err.startswith("error: --args-json")

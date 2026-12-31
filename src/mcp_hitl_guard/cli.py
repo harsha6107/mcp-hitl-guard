@@ -16,6 +16,7 @@ from datetime import datetime, timezone
 from importlib import metadata
 
 from mcp_hitl_guard import __version__
+from mcp_hitl_guard.tokens import canonical_args_digest
 
 _MAX_STDIN_CHARS = 16_384
 
@@ -57,11 +58,27 @@ def _fail(message: str, code: int, as_json: bool) -> int:
     return code
 
 
+def _parse_args_json(raw: str) -> dict[str, object] | None:
+    """Parse ``--args-json`` as a strict JSON object without non-finite constants."""
+
+    def _reject_constant(_value: str) -> None:
+        raise ValueError("non-finite JSON constant")
+
+    try:
+        parsed = json.loads(raw, parse_constant=_reject_constant)
+    except (TypeError, ValueError):
+        return None
+    if not isinstance(parsed, dict):
+        return None
+    return parsed
+
+
 def _inspect(
     token: str,
     secret_env: str,
     fallback_secret_envs: Sequence[str] = (),
     as_json: bool = False,
+    args_json: str | None = None,
 ) -> int:
     secrets: list[str] = []
     for var in (secret_env, *fallback_secret_envs):
@@ -69,6 +86,16 @@ def _inspect(
         if not secret:
             return _fail(f"environment variable {var} is not set or empty", 2, as_json)
         secrets.append(secret)
+
+    parsed_args: dict[str, object] | None = None
+    if args_json is not None:
+        parsed_args = _parse_args_json(args_json)
+        if parsed_args is None:
+            return _fail(
+                "--args-json must be a valid JSON object without non-finite constants",
+                2,
+                as_json,
+            )
 
     if token == "-":
         try:
@@ -132,28 +159,34 @@ def _inspect(
     matches = [_signature_valid(payload_b64, provided_sig, secret) for secret in secrets]
     valid_signature = any(matches)
 
+    args_match: bool | None = None
+    if parsed_args is not None:
+        expected_sha = canonical_args_digest(parsed_args)
+        args_match = hmac.compare_digest(expected_sha, args_sha256)
+
     if not valid_signature:
         status, code = "invalid signature", 1
     elif expired:
         status, code = "expired", 1
+    elif args_match is False:
+        status, code = "args mismatch", 1
     else:
         status, code = "valid", 0
 
     if as_json:
-        print(
-            json.dumps(
-                {
-                    "tool": tool,
-                    "workspace": workspace,
-                    "actor": actor,
-                    "issued_at": issued_iso,
-                    "expires_at": expiry_iso,
-                    "args_sha256": args_sha256,
-                    "signature_valid": valid_signature,
-                    "status": status,
-                }
-            )
-        )
+        result: dict[str, object] = {
+            "tool": tool,
+            "workspace": workspace,
+            "actor": actor,
+            "issued_at": issued_iso,
+            "expires_at": expiry_iso,
+            "args_sha256": args_sha256,
+            "signature_valid": valid_signature,
+            "status": status,
+        }
+        if args_match is not None:
+            result["args_match"] = args_match
+        print(json.dumps(result))
     else:
         print(f"tool: {tool}")
         print(f"workspace: {workspace}")
@@ -161,6 +194,8 @@ def _inspect(
         print(f"issued_at: {issued_iso}")
         print(f"expires_at: {expiry_iso}")
         print(f"args_sha256: {args_sha256}")
+        if args_match is not None:
+            print(f"args_match: {'true' if args_match else 'false'}")
         print(f"signature: {'valid' if valid_signature else 'invalid'}")
         print(f"status: {status}")
     return code
@@ -200,6 +235,12 @@ def main(argv: Sequence[str] | None = None) -> int:
         metavar="VAR",
         help="Name of an environment variable holding a fallback signing secret (repeatable).",
     )
+    inspect_parser.add_argument(
+        "--args-json",
+        default=None,
+        metavar="JSON",
+        help="Optional JSON object of tool arguments to verify against args_sha256.",
+    )
 
     args = parser.parse_args(argv)
     if args.command == "inspect":
@@ -208,6 +249,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             args.secret_env,
             fallback_secret_envs=args.fallback_secret_env,
             as_json=args.json,
+            args_json=args.args_json,
         )
     parser.error(f"unknown command: {args.command}")
 
