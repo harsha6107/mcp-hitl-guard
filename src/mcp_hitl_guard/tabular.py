@@ -190,6 +190,46 @@ class SafeTabularView:
             max_cell_chars=max_cell_chars,
         )
 
+    @classmethod
+    def from_tsv_bytes(
+        cls,
+        data: bytes,
+        *,
+        allowed_columns: Sequence[str] | None = None,
+        max_bytes: int = 5_000_000,
+        max_rows_scanned: int = 25_000,
+        max_cell_chars: int = 200,
+    ) -> SafeTabularView:
+        """Read size-limited UTF-8 TSV bytes, with the same bounds as ``from_bytes``."""
+        return cls.from_bytes(
+            data,
+            max_bytes=max_bytes,
+            delimiter="\t",
+            allowed_columns=allowed_columns,
+            max_rows_scanned=max_rows_scanned,
+            max_cell_chars=max_cell_chars,
+        )
+
+    @classmethod
+    def from_tsv_path(
+        cls,
+        path: str | os.PathLike[str],
+        *,
+        allowed_columns: Sequence[str] | None = None,
+        max_bytes: int = 5_000_000,
+        max_rows_scanned: int = 25_000,
+        max_cell_chars: int = 200,
+    ) -> SafeTabularView:
+        """Safely load a regular UTF-8 TSV file from disk within ``max_bytes``."""
+        return cls.from_path(
+            path,
+            max_bytes=max_bytes,
+            delimiter="\t",
+            allowed_columns=allowed_columns,
+            max_rows_scanned=max_rows_scanned,
+            max_cell_chars=max_cell_chars,
+        )
+
     @property
     def columns(self) -> tuple[str, ...]:
         return self._columns

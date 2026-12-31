@@ -42,7 +42,17 @@ assert csv.search("", limit=1).truncated
 
 tsv = SafeTabularView.from_tsv("sku\tdescription\nA2\tbearing\n")
 assert tsv.search("bearing").rows[0]["sku"] == "A2"
+
+tsv_bytes = SafeTabularView.from_tsv_bytes(
+    b"sku\tdescription\nA3\tchain\n", allowed_columns=("sku",)
+)
+assert tsv_bytes.search("A3").rows[0] == {"sku": "A3"}
 ```
+
+For TSV attachments, `from_tsv_bytes` and `from_tsv_path` are the byte and
+file counterparts of `from_tsv`: they fix the tab delimiter and otherwise
+behave like `from_bytes` and `from_path`, including BOM stripping, the
+regular-file check, `max_bytes`, projection and formula sanitization.
 
 The row and cell caps bound retained data, not the input size or the
 parser's memory usage.
