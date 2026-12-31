@@ -177,3 +177,66 @@ def test_from_bytes_rejects_invalid_utf8_without_leaking_bytes() -> None:
     with pytest.raises(ValueError, match=r"^JSONL input must be valid UTF-8\.$") as exc_info:
         SafeJsonlView.from_bytes(secret, allowed_fields=["name"])
     assert "secret-token" not in str(exc_info.value)
+
+
+def test_from_path_reads_valid_file_with_bom(tmp_path: Any) -> None:
+    path = tmp_path / "sample.jsonl"
+    path.write_bytes(b'\xef\xbb\xbf{"name":"ok"}\n{"name":"second"}\n')
+    view = SafeJsonlView.from_path(path, allowed_fields=["name"])
+    assert view.search("").rows == ({"name": "ok"}, {"name": "second"})
+    assert view.skipped_lines == 0
+
+
+def test_from_path_rejects_oversized_file_without_reading_it_all(
+    tmp_path: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = tmp_path / "big.jsonl"
+    path.write_bytes(b"x" * 200)
+    read_calls: list[int] = []
+
+    original = __import__("mcp_hitl_guard.jsonl", fromlist=["os"]).os.fdopen
+
+    def tracking_fdopen(fd: int, *args: Any, **kwargs: Any) -> Any:
+        fp = original(fd, *args, **kwargs)
+        real_read = fp.read
+
+        def read(size: int = -1) -> bytes:
+            read_calls.append(size)
+            return bytes(real_read(size))
+
+        fp.read = read
+        return fp
+
+    monkeypatch.setattr("mcp_hitl_guard.jsonl.os.fdopen", tracking_fdopen)
+    with pytest.raises(ValueError, match=r"^JSONL input exceeds max_bytes\.$"):
+        SafeJsonlView.from_path(path, allowed_fields=["name"], max_bytes=10)
+    assert read_calls == []
+
+
+def test_from_path_rejects_invalid_utf8(tmp_path: Any) -> None:
+    path = tmp_path / "bad.jsonl"
+    path.write_bytes(b'{"name":"ok"}\n\xff\xfe')
+    with pytest.raises(ValueError, match=r"^JSONL input must be valid UTF-8\.$"):
+        SafeJsonlView.from_path(path, allowed_fields=["name"])
+
+
+def test_from_path_rejects_invalid_max_bytes_and_missing_path(tmp_path: Any) -> None:
+    with pytest.raises(ValueError, match=r"^max_bytes must be >= 1$"):
+        SafeJsonlView.from_path(tmp_path / "nope.jsonl", allowed_fields=["name"], max_bytes=0)
+    with pytest.raises(FileNotFoundError):
+        SafeJsonlView.from_path(tmp_path / "nope.jsonl", allowed_fields=["name"])
+
+
+def test_from_path_rejects_directory(tmp_path: Any) -> None:
+    with pytest.raises(ValueError, match=r"^JSONL path must be a regular file\.$"):
+        SafeJsonlView.from_path(tmp_path, allowed_fields=["name"])
+
+
+@pytest.mark.skipif(__import__("os").name != "posix", reason="needs POSIX FIFOs")
+def test_from_path_rejects_fifo_without_hanging(tmp_path: Any) -> None:
+    import os
+
+    fifo = tmp_path / "pipe.jsonl"
+    os.mkfifo(fifo)
+    with pytest.raises(ValueError, match=r"^JSONL path must be a regular file\.$"):
+        SafeJsonlView.from_path(fifo, allowed_fields=["name"])

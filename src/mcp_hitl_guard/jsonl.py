@@ -4,7 +4,10 @@ from __future__ import annotations
 
 import io
 import json
+import os
+import stat
 from collections.abc import Sequence
+from pathlib import Path
 from typing import NoReturn
 
 from mcp_hitl_guard.tabular import SafeTabularView, sanitize_cell
@@ -105,6 +108,59 @@ class SafeJsonlView(SafeTabularView):
         self.input_truncated = bool(stream.read(1))
         self._columns = columns
         self._rows = tuple(rows)
+
+    @classmethod
+    def from_path(  # type: ignore[override]
+        cls,
+        path: str | os.PathLike[str],
+        *,
+        allowed_fields: Sequence[str],
+        max_bytes: int = 5_000_000,
+        max_lines: int = 25_000,
+        max_line_chars: int = 16_384,
+        max_depth: int = 8,
+        max_cell_chars: int = 200,
+    ) -> SafeJsonlView:
+        """Safely load a regular UTF-8 JSONL file from disk within ``max_bytes``."""
+        if max_bytes < 1:
+            raise ValueError("max_bytes must be >= 1")
+        target = Path(path)
+        flags = os.O_RDONLY
+        if hasattr(os, "O_BINARY"):
+            flags |= os.O_BINARY
+        if hasattr(os, "O_NONBLOCK"):
+            flags |= os.O_NONBLOCK
+        try:
+            fd = os.open(target, flags)
+        except IsADirectoryError:
+            raise ValueError("JSONL path must be a regular file.") from None
+        except PermissionError:
+            if target.is_dir():
+                raise ValueError("JSONL path must be a regular file.") from None
+            raise
+
+        try:
+            st = os.fstat(fd)
+            if not stat.S_ISREG(st.st_mode):
+                raise ValueError("JSONL path must be a regular file.")
+            if st.st_size > max_bytes:
+                raise ValueError("JSONL input exceeds max_bytes.")
+            with os.fdopen(fd, "rb") as fp:
+                fd = -1
+                data = fp.read(max_bytes + 1)
+        finally:
+            if fd >= 0:
+                os.close(fd)
+
+        return cls.from_bytes(
+            data,
+            allowed_fields=allowed_fields,
+            max_bytes=max_bytes,
+            max_lines=max_lines,
+            max_line_chars=max_line_chars,
+            max_depth=max_depth,
+            max_cell_chars=max_cell_chars,
+        )
 
     @classmethod
     def from_bytes(  # type: ignore[override]
