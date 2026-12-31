@@ -38,7 +38,7 @@ All notable changes to this project are documented here. The format follows
 - A non-string `workspace_param` now raises `TypeError` (#96, @elmehdibajji45-lang).
 
 ### Security
-- Confirmation token `repr` no longer exposes the secret (#71, @Ganeshredd).
+- `ConfirmationChallenge` `repr` no longer includes the signed confirmation token (#71, @Ganeshredd).
 - XLSX ZIP decompression is bounded by streamed bytes read rather than spoofable `ZipInfo` sizes (#99, @bhumika-231206).
 
 ## [0.3.2] - 2026-12-20

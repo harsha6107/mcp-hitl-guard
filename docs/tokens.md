@@ -90,6 +90,29 @@ returns the number removed. Both use the store clock by default. Only pass
 `now=` from a trusted clock, since pruning with a future timestamp can discard
 replay protection for tokens that are still valid.
 
+## Inspect a token from the command line
+
+`mcp-hitl-guard inspect` decodes a token and checks its signature and expiry without
+redeeming it. The signing secret is read from an environment variable and never
+printed. Pass `-` to read the token from standard input, which keeps it out of your
+shell history.
+
+```bash
+mcp-hitl-guard inspect - --secret-env HITL_SECRET < token.txt
+```
+
+| Option | Purpose |
+| --- | --- |
+| `--secret-env VAR` | Environment variable holding the signing secret (required). |
+| `--fallback-secret-env VAR` | Also accept a previous secret after rotation. Repeatable. |
+| `--args-json JSON` | Check that these tool arguments match the token's argument digest. |
+| `--json` | Print the result as JSON. |
+
+The exit code is `0` for a valid token, `1` for a token that is malformed, expired,
+wrongly signed or does not match `--args-json`, and `2` for a missing secret or invalid
+options. A valid result does not show whether the token was already redeemed, because
+`inspect` does not consult the replay store.
+
 ## Verification errors
 
 All five exceptions derive from `ConfirmationError`.
