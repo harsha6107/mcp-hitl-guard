@@ -34,7 +34,15 @@ or call the store within an outer transaction. Redemption must commit before the
 tool executes; a nested savepoint is not sufficient. The store serializes calls
 within its process, while PostgreSQL supplies cross-connection uniqueness.
 
-Cleanup is lazy, during redemption. This adapter does not schedule vacuuming,
-manage backups, configure database permissions/TLS, or make tool side effects
-transactional. Its unit tests use mock connections; live PostgreSQL integration
-must be checked in the deployment environment.
+Cleanup runs automatically during redemption. During idle periods, call
+`store.prune_expired()` to delete rows that expire at or before the current
+time and return the number removed. For monitoring, `store.active_count()`
+counts rows that expire strictly after the current time without deleting any.
+
+Both methods use the store's clock unless you pass a finite timestamp with
+`now=`. Never pass an untrusted future timestamp to `prune_expired`. It can
+remove records for tokens that are still valid, allowing them to be used again.
+
+This adapter does not schedule vacuuming, manage backups, configure database
+permissions/TLS, or make tool side effects transactional. Its unit tests use
+mock connections. Check live PostgreSQL integration in the deployment environment.

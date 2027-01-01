@@ -28,6 +28,10 @@ class Cursor:
     def __init__(self, connection: Connection) -> None:
         self.connection = connection
         self.rowcount = 0
+        self.result: tuple[int] | None = None
+
+    def fetchone(self) -> tuple[int] | None:
+        return self.result
 
     def execute(self, query: str, params: tuple[str | float, ...] | None = None) -> object:
         assert self.connection.in_transaction
@@ -36,10 +40,13 @@ class Cursor:
             return None
         assert params is not None
         rows = self.connection.database.rows
-        if query.startswith("DELETE"):
+        if query == "SELECT COUNT(*) FROM mcp_hitl_guard_replay WHERE expires_at > %s":
+            self.result = (sum(expiry > float(params[0]) for expiry in rows.values()),)
+        elif query == "DELETE FROM mcp_hitl_guard_replay WHERE expires_at <= %s":
             expired = [key for key, expiry in rows.items() if expiry <= float(params[0])]
             for key in expired:
                 del rows[key]
+            self.rowcount = len(expired)
         elif query.startswith("INSERT"):
             if self.connection.fail_insert:
                 raise OSError("backend unavailable")
@@ -110,6 +117,38 @@ def test_expired_rows_are_cleaned_before_new_insert() -> None:
     now[0] = 1001.0
     assert store.mark_used("nonce", 1010.0)
     assert connection.database.rows == {"nonce": 1010.0}
+
+
+def test_maintenance_counts_without_deleting_and_prunes_through_cutoff() -> None:
+    connection = Connection()
+    store = PostgresReplayStore(connection, clock=lambda: 100.0, initialize_schema=False)
+    assert store.active_count() == 0
+    assert store.mark_used("early", 110.0)
+    assert store.mark_used("boundary", 120.0)
+    assert store.mark_used("live", 130.0)
+
+    assert store.active_count(now=120.0) == 1
+    assert store.active_count() == 3
+    assert store.prune_expired() == 0
+    assert store.prune_expired(now=120.0) == 2
+    assert store.prune_expired(now=120.0) == 0
+    assert connection.database.rows == {"live": 130.0}
+    assert not store.mark_used("live", 130.0)
+
+
+@pytest.mark.parametrize("now", [False, True, float("nan"), float("inf"), float("-inf")])
+def test_invalid_maintenance_cutoff_never_reaches_database(now: float) -> None:
+    connection = Connection()
+    store = PostgresReplayStore(connection, clock=lambda: now, initialize_schema=False)
+    with pytest.raises(ValueError):
+        store.active_count(now=now)
+    with pytest.raises(ValueError):
+        store.prune_expired(now=now)
+    with pytest.raises(ValueError):
+        store.active_count()
+    with pytest.raises(ValueError):
+        store.prune_expired()
+    assert connection.calls == []
 
 
 def test_backend_failure_rolls_back_and_propagates() -> None:
@@ -195,6 +234,10 @@ def test_requires_autocommit_and_closes_owned_connection() -> None:
     store.close()
     with pytest.raises(RuntimeError, match="closed"):
         store.mark_used("nonce", 1100.0)
+    with pytest.raises(RuntimeError, match="PostgresReplayStore is closed"):
+        store.active_count()
+    with pytest.raises(RuntimeError, match="PostgresReplayStore is closed"):
+        store.prune_expired()
 
 
 def test_optional_import_and_factory(monkeypatch: pytest.MonkeyPatch) -> None:
