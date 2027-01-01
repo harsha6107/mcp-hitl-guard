@@ -3,12 +3,15 @@
 from __future__ import annotations
 
 import importlib
+import math
 import threading
 import time
 from collections.abc import Callable
 from contextlib import AbstractContextManager
 from types import TracebackType
 from typing import Any, Protocol, cast
+
+_DELETE_EXPIRED = "DELETE FROM mcp_hitl_guard_replay WHERE expires_at <= %s"
 
 
 class PostgresCursor(Protocol):
@@ -18,6 +21,9 @@ class PostgresCursor(Protocol):
 
     def execute(self, query: str, params: tuple[str | float, ...] | None = None) -> object:
         """Execute a parameterized statement."""
+
+    def fetchone(self) -> tuple[Any, ...] | None:
+        """Fetch the next result row, if any."""
 
 
 class PostgresConnection(Protocol):
@@ -90,16 +96,23 @@ class PostgresReplayStore:
             connection.close()
             raise
 
+    def _ensure_open(self) -> None:
+        if self._closed:
+            raise RuntimeError("PostgresReplayStore is closed")
+
+    def _cutoff(self, now: float | None) -> float:
+        cutoff = self._clock() if now is None else now
+        if isinstance(cutoff, bool) or not math.isfinite(cutoff):
+            raise ValueError("now must be a finite number.")
+        return cutoff
+
     def mark_used(self, nonce: str, expires_at: float) -> bool:
         """Commit one fresh nonce, or return False for a duplicate; backend errors propagate."""
         with self._lock:
-            if self._closed:
-                raise RuntimeError("PostgresReplayStore is closed")
+            self._ensure_open()
             # Both statements commit together; ON CONFLICT relies on the nonce primary key.
             with self._connection.transaction(), self._connection.cursor() as cursor:
-                cursor.execute(
-                    "DELETE FROM mcp_hitl_guard_replay WHERE expires_at <= %s", (self._clock(),)
-                )
+                cursor.execute(_DELETE_EXPIRED, (self._clock(),))
                 cursor.execute(
                     "INSERT INTO mcp_hitl_guard_replay (nonce, expires_at) VALUES (%s, %s) "
                     "ON CONFLICT (nonce) DO NOTHING",
@@ -107,6 +120,30 @@ class PostgresReplayStore:
                 )
                 inserted = cursor.rowcount == 1
             return inserted
+
+    def prune_expired(self, *, now: float | None = None) -> int:
+        """Delete nonces expiring at or before the cutoff and return the number removed."""
+        with self._lock:
+            self._ensure_open()
+            cutoff = self._cutoff(now)
+            with self._connection.transaction(), self._connection.cursor() as cursor:
+                cursor.execute(_DELETE_EXPIRED, (cutoff,))
+                return max(cursor.rowcount, 0)
+
+    def active_count(self, *, now: float | None = None) -> int:
+        """Count nonces expiring after the cutoff without deleting any rows."""
+        with self._lock:
+            self._ensure_open()
+            cutoff = self._cutoff(now)
+            with self._connection.transaction(), self._connection.cursor() as cursor:
+                cursor.execute(
+                    "SELECT COUNT(*) FROM mcp_hitl_guard_replay WHERE expires_at > %s",
+                    (cutoff,),
+                )
+                row = cursor.fetchone()
+                if row is None:
+                    raise RuntimeError("PostgreSQL returned no row for COUNT(*)")
+                return int(row[0])
 
     def close(self) -> None:
         """Close the owned connection; repeated close calls have no effect."""
